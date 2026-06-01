@@ -1,0 +1,21 @@
+{
+    "configurations": [
+        {
+            "name": "WAMR",
+            "includePath": [
+                "${workspaceFolder}/core/iwasm/include",
+                "${workspaceFolder}/core/shared/platform/include",
+                "${workspaceFolder}/core/shared/utils",
+                "${workspaceFolder}/core/shared/mem-alloc",
+                "${workspaceFolder}/**"
+            ],
+            "defines": [
+                "WASM_ENABLE_INTERP=1"
+            ],
+            "cStandard": "gnu99",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "${default}"
+        }
+    ],
+    "version": 4
+}
