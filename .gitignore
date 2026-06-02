@@ -5,6 +5,9 @@
 .clangd
 .vs
 .vscode
+!.vscode/
+.vscode/*
+!.vscode/c_cpp_properties.json
 .venv
 /.idea
 **/cmake-build-*/
