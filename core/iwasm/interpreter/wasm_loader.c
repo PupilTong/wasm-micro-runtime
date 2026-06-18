@@ -30,6 +30,12 @@
 #define TRACE_WASM_LOADER 0
 #endif
 
+#if WASM_ENABLE_SKIP_VALIDATE != 0
+#define WASM_LOADER_SKIP_TRUSTED_VALIDATE 1
+#else
+#define WASM_LOADER_SKIP_TRUSTED_VALIDATE 0
+#endif
+
 /* Read a value of given type from the address pointed to by the given
    pointer and increase the pointer to the position just after the
    value being read.  */
@@ -100,6 +106,14 @@ static bool
 check_buf(const uint8 *buf, const uint8 *buf_end, uint32 length,
           char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)buf;
+    (void)buf_end;
+    (void)length;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if ((uintptr_t)buf + length < (uintptr_t)buf
         || (uintptr_t)buf + length > (uintptr_t)buf_end) {
         set_error_buf(error_buf, error_buf_size,
@@ -107,18 +121,28 @@ check_buf(const uint8 *buf, const uint8 *buf_end, uint32 length,
         return false;
     }
     return true;
+#endif
 }
 
 static bool
 check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
            char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)buf;
+    (void)buf_end;
+    (void)length;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if ((uintptr_t)buf + length < (uintptr_t)buf
         || (uintptr_t)buf + length > (uintptr_t)buf_end) {
         set_error_buf(error_buf, error_buf_size, "unexpected end");
         return false;
     }
     return true;
+#endif
 }
 
 #define CHECK_BUF(buf, buf_end, length)                                    \
@@ -155,6 +179,74 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
 #define read_uint8(p) TEMPLATE_READ_VALUE(uint8, p)
 #define read_uint32(p) TEMPLATE_READ_VALUE(uint32, p)
 
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+#define WASM_LOADER_KEEP_FAIL_LABEL() \
+    do {                              \
+        if (0)                        \
+            goto fail;                \
+    } while (0)
+
+static uint64
+read_leb_quick_trusted(const uint8 **p_buf, uint32 maxbits, bool sign)
+{
+    const uint8 *buf = *p_buf;
+    uint64 result = 0, byte = 0;
+    uint32 shift = 0;
+
+    do {
+        byte = *buf++;
+        result |= ((byte & 0x7f) << shift);
+        shift += 7;
+    } while (byte & 0x80);
+
+    if (sign && shift < maxbits && (byte & 0x40))
+        result |= (~((uint64)0)) << shift;
+
+    *p_buf = buf;
+    return result;
+}
+
+#define read_leb_int64(p, p_end, res)                                  \
+    do {                                                               \
+        const uint8 *trusted_p = (const uint8 *)(p);                   \
+        (void)(p_end);                                                 \
+        WASM_LOADER_KEEP_FAIL_LABEL();                                 \
+        res = (int64)read_leb_quick_trusted(&trusted_p, 64, true);     \
+        p = (uint8 *)trusted_p;                                        \
+    } while (0)
+
+#if WASM_ENABLE_MEMORY64 != 0
+#define read_leb_mem_offset(p, p_end, res)                              \
+    do {                                                                \
+        const uint8 *trusted_p = (const uint8 *)(p);                    \
+        (void)(p_end);                                                  \
+        WASM_LOADER_KEEP_FAIL_LABEL();                                  \
+        res = (mem_offset_t)read_leb_quick_trusted(                     \
+            &trusted_p, is_memory64 ? 64 : 32, false);                  \
+        p = (uint8 *)trusted_p;                                         \
+    } while (0)
+#else
+#define read_leb_mem_offset(p, p_end, res) read_leb_uint32(p, p_end, res)
+#endif
+
+#define read_leb_uint32(p, p_end, res)                                  \
+    do {                                                                \
+        const uint8 *trusted_p = (const uint8 *)(p);                    \
+        (void)(p_end);                                                  \
+        WASM_LOADER_KEEP_FAIL_LABEL();                                  \
+        res = (uint32)read_leb_quick_trusted(&trusted_p, 32, false);    \
+        p = (uint8 *)trusted_p;                                         \
+    } while (0)
+
+#define read_leb_int32(p, p_end, res)                                  \
+    do {                                                               \
+        const uint8 *trusted_p = (const uint8 *)(p);                   \
+        (void)(p_end);                                                 \
+        WASM_LOADER_KEEP_FAIL_LABEL();                                 \
+        res = (int32)read_leb_quick_trusted(&trusted_p, 32, true);     \
+        p = (uint8 *)trusted_p;                                        \
+    } while (0)
+#else
 #define read_leb_int64(p, p_end, res)                                   \
     do {                                                                \
         uint64 res64;                                                   \
@@ -196,7 +288,27 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
             goto fail;                                                  \
         res = (int32)res64;                                             \
     } while (0)
+#endif
 
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+#define check_memidx(module, memidx) \
+    do {                             \
+        (void)(module);              \
+        (void)(memidx);              \
+    } while (0)
+#if WASM_ENABLE_MULTI_MEMORY != 0
+#define read_leb_memarg(p, p_end, res)                      \
+    do {                                                    \
+        read_leb_uint32(p, p_end, res);                     \
+        if (res & OPT_MEMIDX_FLAG) {                        \
+            res &= ~OPT_MEMIDX_FLAG;                        \
+            read_leb_uint32(p, p_end, memidx); /* memidx */ \
+        }                                                   \
+    } while (0)
+#else
+#define read_leb_memarg(p, p_end, res) read_leb_uint32(p, p_end, res)
+#endif
+#else
 #if WASM_ENABLE_MULTI_MEMORY != 0
 #define check_memidx(module, memidx)                                        \
     do {                                                                    \
@@ -228,6 +340,7 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
         }                                                                   \
     } while (0)
 #define read_leb_memarg(p, p_end, res) read_leb_uint32(p, p_end, res)
+#endif
 #endif
 
 static char *
@@ -383,12 +496,21 @@ static bool
 check_type_index(const WASMModule *module, uint32 type_count, uint32 type_index,
                  char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)module;
+    (void)type_count;
+    (void)type_index;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if (type_index >= type_count) {
         set_error_buf_v(error_buf, error_buf_size, "unknown type %d",
                         type_index);
         return false;
     }
     return true;
+#endif
 }
 
 #if WASM_ENABLE_GC != 0
@@ -417,6 +539,13 @@ static bool
 check_function_type(const WASMModule *module, uint32 type_index,
                     char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)module;
+    (void)type_index;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if (!check_type_index(module, module->type_count, type_index, error_buf,
                           error_buf_size)) {
         return false;
@@ -430,12 +559,20 @@ check_function_type(const WASMModule *module, uint32 type_index,
 #endif
 
     return true;
+#endif
 }
 
 static bool
 check_function_index(const WASMModule *module, uint32 function_index,
                      char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)module;
+    (void)function_index;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if (function_index
         >= module->import_function_count + module->function_count) {
         set_error_buf_v(error_buf, error_buf_size, "unknown function %u",
@@ -443,6 +580,7 @@ check_function_index(const WASMModule *module, uint32 function_index,
         return false;
     }
     return true;
+#endif
 }
 
 typedef struct InitValue {
@@ -1568,11 +1706,18 @@ fail:
 static bool
 check_mutability(uint8 mutable, char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)mutable;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if (mutable >= 2) {
         set_error_buf(error_buf, error_buf_size, "invalid mutability");
         return false;
     }
     return true;
+#endif
 }
 
 #if WASM_ENABLE_GC != 0
@@ -2827,12 +2972,20 @@ static bool
 check_table_max_size(uint32 init_size, uint32 max_size, char *error_buf,
                      uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)init_size;
+    (void)max_size;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if (max_size < init_size) {
         set_error_buf(error_buf, error_buf_size,
                       "size minimum must not be greater than maximum");
         return false;
     }
     return true;
+#endif
 }
 
 static bool
@@ -2895,6 +3048,7 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
     p_org = p;
     read_leb_uint32(p, p_end, table_flag);
     is_table64 = table_flag & TABLE64_FLAG;
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE == 0
     if (p - p_org > 1) {
         LOG_VERBOSE("integer representation too long(import table)");
         set_error_buf(error_buf, error_buf_size, "invalid limits flags");
@@ -2904,6 +3058,9 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
     if (!wasm_table_check_flags(table_flag, error_buf, error_buf_size, false)) {
         return false;
     }
+#else
+    (void)p_org;
+#endif
 
     read_leb_uint32(p, p_end, declare_init_size);
     if (table_flag & MAX_TABLE_SIZE_FLAG) {
@@ -2988,6 +3145,13 @@ static bool
 check_memory_init_size(bool is_memory64, uint32 init_size, char *error_buf,
                        uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)is_memory64;
+    (void)init_size;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     uint32 default_max_size =
         is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
 
@@ -3005,12 +3169,21 @@ check_memory_init_size(bool is_memory64, uint32 init_size, char *error_buf,
     }
 #endif
     return true;
+#endif
 }
 
 static bool
 check_memory_max_size(bool is_memory64, uint32 init_size, uint32 max_size,
                       char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)is_memory64;
+    (void)init_size;
+    (void)max_size;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     uint32 default_max_size =
         is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
 
@@ -3035,6 +3208,7 @@ check_memory_max_size(bool is_memory64, uint32 init_size, uint32 max_size,
 #endif
 
     return true;
+#endif
 }
 
 static bool
@@ -3063,6 +3237,7 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
     p_org = p;
     read_leb_uint32(p, p_end, mem_flag);
     is_memory64 = mem_flag & MEMORY64_FLAG;
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE == 0
     if (p - p_org > 1) {
         LOG_VERBOSE("integer representation too long(import memory)");
         set_error_buf(error_buf, error_buf_size, "invalid limits flags");
@@ -3072,6 +3247,9 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
     if (!wasm_memory_check_flags(mem_flag, error_buf, error_buf_size, false)) {
         return false;
     }
+#else
+    (void)p_org;
+#endif
 
     read_leb_uint32(p, p_end, declare_init_page_count);
     if (!check_memory_init_size(is_memory64, declare_init_page_count, error_buf,
@@ -3427,6 +3605,7 @@ load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     p_org = p;
     read_leb_uint32(p, p_end, table->table_type.flags);
     is_table64 = table->table_type.flags & TABLE64_FLAG;
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE == 0
     if (p - p_org > 1) {
         LOG_VERBOSE("integer representation too long(table)");
         set_error_buf(error_buf, error_buf_size, "invalid limits flags");
@@ -3437,6 +3616,9 @@ load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
                                 error_buf_size, false)) {
         return false;
     }
+#else
+    (void)p_org;
+#endif
 
     read_leb_uint32(p, p_end, table->table_type.init_size);
     if (table->table_type.flags & MAX_TABLE_SIZE_FLAG) {
@@ -3479,6 +3661,7 @@ load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
     p_org = p;
     read_leb_uint32(p, p_end, memory->flags);
     is_memory64 = memory->flags & MEMORY64_FLAG;
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE == 0
     if (p - p_org > 1) {
         LOG_VERBOSE("integer representation too long(memory)");
         set_error_buf(error_buf, error_buf_size, "invalid limits flags");
@@ -3489,6 +3672,9 @@ load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
                                  false)) {
         return false;
     }
+#else
+    (void)p_org;
+#endif
 
     read_leb_uint32(p, p_end, memory->init_page_count);
     if (!check_memory_init_size(is_memory64, memory->init_page_count, error_buf,
@@ -4431,6 +4617,12 @@ static bool
 check_duplicate_exports(WASMModule *module, char *error_buf,
                         uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)module;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     uint32 i;
     bool result = false;
     char *names_buf[32], **names = names_buf;
@@ -4462,6 +4654,7 @@ cleanup:
         wasm_runtime_free(names);
     }
     return result;
+#endif
 }
 
 static bool
@@ -4511,6 +4704,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             read_leb_uint32(p, p_end, index);
             export->index = index;
 
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE == 0
             switch (export->kind) {
                 /* function index */
                 case EXPORT_KIND_FUNC:
@@ -4571,6 +4765,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                                   "invalid export kind");
                     return false;
             }
+#endif
         }
 
         if (!check_duplicate_exports(module, error_buf, error_buf_size)) {
@@ -4593,6 +4788,13 @@ static bool
 check_table_index(const WASMModule *module, uint32 table_index, char *error_buf,
                   uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)module;
+    (void)table_index;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
 #if WASM_ENABLE_REF_TYPES == 0 && WASM_ENABLE_GC == 0
     if (table_index != 0) {
         set_error_buf(
@@ -4609,6 +4811,7 @@ check_table_index(const WASMModule *module, uint32 table_index, char *error_buf,
         return false;
     }
     return true;
+#endif
 }
 
 static bool
@@ -4636,6 +4839,14 @@ check_table_elem_type(WASMModule *module, uint32 table_index,
                       uint32 type_from_elem_seg, char *error_buf,
                       uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)module;
+    (void)table_index;
+    (void)type_from_elem_seg;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     uint32 table_declared_elem_type;
 
     if (table_index < module->import_table_count)
@@ -4667,6 +4878,7 @@ check_table_elem_type(WASMModule *module, uint32 table_index,
 
     set_error_buf(error_buf, error_buf_size, "type mismatch");
     return false;
+#endif
 }
 
 #if WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0
@@ -5070,12 +5282,21 @@ check_data_count_consistency(bool has_datacount_section, int datacount_len,
                              int data_seg_len, char *error_buf,
                              uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)has_datacount_section;
+    (void)datacount_len;
+    (void)data_seg_len;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if (has_datacount_section && datacount_len != data_seg_len) {
         set_error_buf(error_buf, error_buf_size,
                       "data count and data section have inconsistent lengths");
         return false;
     }
     return true;
+#endif
 }
 #endif
 
@@ -7290,7 +7511,7 @@ wasm_loader_load(uint8 *buf, uint32 size,
         goto fail;
     }
 
-#if WASM_ENABLE_LIBC_WASI != 0
+#if WASM_ENABLE_LIBC_WASI != 0 && WASM_ENABLE_SKIP_VALIDATE == 0
     /* Check the WASI application ABI */
     if (!check_wasi_abi_compatibility(module,
 #if WASM_ENABLE_MULTI_MODULE != 0
@@ -8427,6 +8648,12 @@ fail:
     return false;
 }
 
+#if WASM_ENABLE_FAST_INTERP != 0 && WASM_ENABLE_SKIP_VALIDATE != 0
+#define WASM_LOADER_SKIP_BYTECODE_VALIDATE 1
+#else
+#define WASM_LOADER_SKIP_BYTECODE_VALIDATE 0
+#endif
+
 #if WASM_ENABLE_FAST_INTERP != 0
 
 #if WASM_DEBUG_PREPROCESSOR != 0
@@ -8984,6 +9211,21 @@ check_stack_top_values(WASMLoaderContext *ctx, uint8 *frame_ref,
 #endif
                        char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_BYTECODE_VALIDATE != 0
+    (void)ctx;
+    (void)frame_ref;
+    (void)stack_cell_num;
+#if WASM_ENABLE_GC != 0
+    (void)frame_reftype_map;
+    (void)reftype_map_num;
+    (void)ref_type;
+#endif
+    (void)type;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#endif
+
     int32 type_cell_num = (int32)wasm_value_type_cell_num(type), i;
 #if WASM_ENABLE_GC != 0
     WASMRefType *frame_reftype = NULL;
@@ -9034,6 +9276,14 @@ static bool
 check_stack_pop(WASMLoaderContext *ctx, uint8 type, char *error_buf,
                 uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_BYTECODE_VALIDATE != 0
+    (void)ctx;
+    (void)type;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#endif
+
     int32 block_stack_cell_num =
         (int32)(ctx->stack_cell_num - (ctx->frame_csp - 1)->stack_cell_num);
 #if WASM_ENABLE_GC != 0
@@ -10744,28 +10994,44 @@ fail:
     } while (0)
 #endif /* end of WASM_ENABLE_GC == 0 */
 
-#define GET_LOCAL_INDEX_TYPE_AND_OFFSET()                              \
-    do {                                                               \
-        read_leb_uint32(p, p_end, local_idx);                          \
-        if (local_idx >= param_count + local_count) {                  \
-            set_error_buf(error_buf, error_buf_size, "unknown local"); \
-            goto fail;                                                 \
-        }                                                              \
-        local_type = local_idx < param_count                           \
-                         ? param_types[local_idx]                      \
-                         : local_types[local_idx - param_count];       \
-        local_offset = local_offsets[local_idx];                       \
-        GET_LOCAL_REFTYPE();                                           \
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+#define CHECK_LOCAL_INDEX() (void)0
+#else
+#define CHECK_LOCAL_INDEX()                                             \
+    do {                                                                \
+        if (local_idx >= param_count + local_count) {                   \
+            set_error_buf(error_buf, error_buf_size, "unknown local");  \
+            goto fail;                                                  \
+        }                                                               \
+    } while (0)
+#endif
+
+#define GET_LOCAL_INDEX_TYPE_AND_OFFSET()                         \
+    do {                                                          \
+        read_leb_uint32(p, p_end, local_idx);                     \
+        CHECK_LOCAL_INDEX();                                      \
+        local_type = local_idx < param_count                      \
+                         ? param_types[local_idx]                 \
+                         : local_types[local_idx - param_count];  \
+        local_offset = local_offsets[local_idx];                  \
+        GET_LOCAL_REFTYPE();                                      \
     } while (0)
 
 static bool
 check_memory(WASMModule *module, char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)module;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     if (module->memory_count == 0 && module->import_memory_count == 0) {
         set_error_buf(error_buf, error_buf_size, "unknown memory");
         return false;
     }
     return true;
+#endif
 }
 
 #define CHECK_MEMORY()                                        \
@@ -10778,6 +11044,13 @@ static bool
 check_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
                           uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)opcode;
+    (void)align;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     uint8 mem_access_aligns[] = {
         2, 3, 2, 3, 0, 0, 1, 1, 0, 0, 1, 1, 2, 2, /* loads */
         2, 3, 2, 3, 0, 1, 0, 1, 2                 /* stores */
@@ -10790,6 +11063,7 @@ check_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
         return false;
     }
     return true;
+#endif
 }
 
 #if WASM_ENABLE_SIMD != 0
@@ -10799,6 +11073,13 @@ static bool
 check_simd_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
                                uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)opcode;
+    (void)align;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     uint8 mem_access_aligns[] = {
         4,                /* load */
         3, 3, 3, 3, 3, 3, /* load and extend */
@@ -10832,12 +11113,20 @@ check_simd_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
     }
 
     return true;
+#endif
 }
 
 static bool
 check_simd_access_lane(uint8 opcode, uint8 lane, char *error_buf,
                        uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)opcode;
+    (void)lane;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     switch (opcode) {
         case SIMD_i8x16_extract_lane_s:
         case SIMD_i8x16_extract_lane_u:
@@ -10895,11 +11184,18 @@ check_simd_access_lane(uint8 opcode, uint8 lane, char *error_buf,
 fail:
     set_error_buf(error_buf, error_buf_size, "invalid lane index");
     return false;
+#endif
 }
 
 static bool
 check_simd_shuffle_mask(V128 mask, char *error_buf, uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)mask;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     uint8 i;
     for (i = 0; i != 16; ++i) {
         if (mask.i8x16[i] < 0 || mask.i8x16[i] >= 32) {
@@ -10908,6 +11204,7 @@ check_simd_shuffle_mask(V128 mask, char *error_buf, uint32 error_buf_size)
         }
     }
     return true;
+#endif
 }
 #endif /* end of (WASM_ENABLE_WAMR_COMPILER != 0) || (WASM_ENABLE_JIT != 0) */
 #endif /* end of WASM_ENABLE_SIMD */
@@ -10917,6 +11214,13 @@ static bool
 check_memory_align_equal(uint8 opcode, uint32 align, char *error_buf,
                          uint32 error_buf_size)
 {
+#if WASM_LOADER_SKIP_TRUSTED_VALIDATE != 0
+    (void)opcode;
+    (void)align;
+    (void)error_buf;
+    (void)error_buf_size;
+    return true;
+#else
     uint8 wait_notify_aligns[] = { 2, 2, 3 };
     uint8 mem_access_aligns[] = {
         2, 3, 0, 1, 0, 1, 2,
@@ -10939,6 +11243,7 @@ check_memory_align_equal(uint8 opcode, uint32 align, char *error_buf,
         return false;
     }
     return true;
+#endif
 }
 #endif /* end of WASM_ENABLE_SHARED_MEMORY */
 
@@ -11721,6 +12026,25 @@ read_leb_quick(uint8 **p_buf, uint32 maxbits, bool sign)
     return result;
 }
 
+#if WASM_LOADER_SKIP_BYTECODE_VALIDATE != 0
+#define pb_read_leb_uint32(p, p_end, res)                \
+    do {                                                 \
+        (void)(p_end);                                   \
+        res = (uint32)read_leb_quick(&p, 32, false);     \
+    } while (0)
+
+#define pb_read_leb_int32(p, p_end, res)                 \
+    do {                                                 \
+        (void)(p_end);                                   \
+        res = (int32)read_leb_quick(&p, 32, true);       \
+    } while (0)
+
+#define pb_read_leb_int64(p, p_end, res)                 \
+    do {                                                 \
+        (void)(p_end);                                   \
+        res = (int64)read_leb_quick(&p, 64, true);       \
+    } while (0)
+#else
 #define pb_read_leb_uint32(p, p_end, res)                 \
     do {                                                  \
         if (!loader_ctx->p_code_compiled)                 \
@@ -11750,6 +12074,7 @@ read_leb_quick(uint8 **p_buf, uint32 maxbits, bool sign)
             /* Disable format check in the second scan */ \
             res = (int64)read_leb_quick(&p, 64, true);    \
     } while (0)
+#endif
 
 #if WASM_ENABLE_MULTI_MEMORY != 0
 #define pb_read_leb_memarg read_leb_memarg

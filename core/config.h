@@ -309,6 +309,11 @@
 #define WASM_ENABLE_MINI_LOADER 0
 #endif
 
+/* Skip validation that isn't required for trusted fast-interp bytecode prep */
+#ifndef WASM_ENABLE_SKIP_VALIDATE
+#define WASM_ENABLE_SKIP_VALIDATE 0
+#endif
+
 /* Disable boundary check with hardware trap or not,
  * enable it by default if it is supported */
 #ifndef WASM_DISABLE_HW_BOUND_CHECK
