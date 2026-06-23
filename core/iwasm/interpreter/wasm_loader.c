@@ -3894,10 +3894,12 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
             /* Resolve function type */
             read_leb_uint32(p, p_end, type_index);
 
+#if WASM_ENABLE_SKIP_VALIDATE == 0
             if (!check_function_type(module, type_index, error_buf,
                                      error_buf_size)) {
                 return false;
             }
+#endif
 
 #if WASM_ENABLE_GC != 0
             type_index_org = type_index;
@@ -4039,6 +4041,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
                 CHECK_BUF(p_code, buf_code_end, 1);
                 /* 0x7F/0x7E/0x7D/0x7C */
                 type = read_uint8(p_code);
+#if WASM_ENABLE_SKIP_VALIDATE == 0
                 if (!is_valid_value_type_for_interpreter(type)) {
                     if (type == VALUE_TYPE_V128)
                         set_error_buf(error_buf, error_buf_size,
@@ -4053,6 +4056,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
                                         "invalid local type 0x%02X", type);
                     return false;
                 }
+#endif
 #else
                 if (!resolve_value_type(&p_code, buf_code_end, module,
                                         module->type_count, &need_ref_type_map,
@@ -5399,6 +5403,7 @@ load_start_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
         return false;
     }
 
+#if WASM_ENABLE_SKIP_VALIDATE == 0
     if (start_function < module->import_function_count)
         type = module->import_functions[start_function].u.function.func_type;
     else
@@ -5408,6 +5413,9 @@ load_start_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
         set_error_buf(error_buf, error_buf_size, "invalid start function");
         return false;
     }
+#else
+    (void)type;
+#endif
 
     module->start_function = start_function;
 
@@ -7292,6 +7300,7 @@ wasm_loader_load(uint8 *buf, uint32 size,
 
 #if WASM_ENABLE_LIBC_WASI != 0
     /* Check the WASI application ABI */
+#if WASM_ENABLE_SKIP_VALIDATE == 0
     if (!check_wasi_abi_compatibility(module,
 #if WASM_ENABLE_MULTI_MODULE != 0
                                       main_module,
@@ -7299,6 +7308,7 @@ wasm_loader_load(uint8 *buf, uint32 size,
                                       error_buf, error_buf_size)) {
         goto fail;
     }
+#endif
 #endif
 
     LOG_VERBOSE("Load module success.\n");
@@ -8987,6 +8997,10 @@ check_stack_top_values(WASMLoaderContext *ctx, uint8 *frame_ref,
     int32 type_cell_num = (int32)wasm_value_type_cell_num(type), i;
 #if WASM_ENABLE_GC != 0
     WASMRefType *frame_reftype = NULL;
+#endif
+
+#if WASM_ENABLE_SKIP_VALIDATE != 0 && WASM_ENABLE_FAST_INTERP == 0
+    return true;
 #endif
 
     if (stack_cell_num < type_cell_num) {
@@ -11155,6 +11169,11 @@ wasm_loader_check_br(WASMLoaderContext *loader_ctx, uint32 depth, uint8 opcode,
         goto cleanup_and_return;
     }
 
+#if WASM_ENABLE_SKIP_VALIDATE != 0 && WASM_ENABLE_FAST_INTERP == 0
+    ret = true;
+    goto cleanup_and_return;
+#endif
+
     available_stack_cell =
         (int32)(loader_ctx->stack_cell_num - cur_block->stack_cell_num);
 #if WASM_ENABLE_GC != 0
@@ -11373,6 +11392,10 @@ check_block_stack(WASMLoaderContext *loader_ctx, BranchBlock *block,
         }
         return true;
     }
+
+#if WASM_ENABLE_SKIP_VALIDATE != 0 && WASM_ENABLE_FAST_INTERP == 0
+    return true;
+#endif
 
     if (available_stack_cell != return_cell_num) {
 #if WASM_ENABLE_EXCE_HANDLING != 0
@@ -12098,10 +12121,12 @@ re_scan:
                     p_org = p - 1;
                     pb_read_leb_int32(p, p_end, type_index);
 
+#if WASM_ENABLE_SKIP_VALIDATE == 0
                     if (!check_function_type(module, type_index, error_buf,
                                              error_buf_size)) {
                         goto fail;
                     }
+#endif
 
                     block_type.is_value_type = false;
                     block_type.u.type =
