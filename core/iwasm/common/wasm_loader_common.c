@@ -200,6 +200,13 @@ bool
 is_indices_overflow(uint32 import, uint32 other, char *error_buf,
                     uint32 error_buf_size)
 {
+#if WASM_ENABLE_SKIP_VALIDATE != 0
+    (void)import;
+    (void)other;
+    (void)error_buf;
+    (void)error_buf_size;
+    return false;
+#else
     if (import > UINT32_MAX - other) {
         snprintf(error_buf, error_buf_size,
                  "too many items in the index space(%" PRIu32 "+%" PRIu32 ").",
@@ -208,6 +215,7 @@ is_indices_overflow(uint32 import, uint32 other, char *error_buf,
     }
 
     return false;
+#endif
 }
 
 bool
